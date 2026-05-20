@@ -1,0 +1,50 @@
+# environment
+.env
+.venv/
+venv/
+env/
+
+# python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# data — never commit raw or processed data
+data/raw/
+data/processed/
+data/embeddings/
+data/logs/
+
+# models — too large for git, use mlflow or s3
+*.pt
+*.pth
+*.faiss
+*.npy
+*.pkl
+
+# mlflow
+mlruns/
+
+# jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# macos
+.DS_Store
+
+# ide
+.vscode/
+.idea/
+
+# logs
+*.log
+logs/
+
+# infra state
+infra/airflow/logs/
+infra/airflow/plugins/

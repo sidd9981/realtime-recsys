@@ -1,0 +1,43 @@
+# core ml
+torch==2.3.0
+numpy==1.26.4
+pandas==2.2.2
+scikit-learn==1.4.2
+scipy==1.13.0
+
+# retrieval
+# cpu build — faiss does not support mps. not a bottleneck at our scale.
+faiss-cpu==1.8.0
+
+# serving
+fastapi==0.111.0
+uvicorn[standard]==0.30.0
+pydantic==2.7.1
+
+# feature store
+redis==5.0.4
+
+# streaming
+# pure python build — no librdkafka dependency, works on mac out of the box.
+# confluent-kafka is faster but adds native lib complexity not worth it locally.
+kafka-python==2.0.2
+
+# experiment tracking
+mlflow==2.13.0
+
+# monitoring
+prometheus-client==0.20.0
+
+# data
+requests==2.32.2
+tqdm==4.66.4
+
+# config
+pyyaml==6.0.1
+python-dotenv==1.0.1
+
+# evaluation
+matplotlib==3.9.0
+
+# utilities
+loguru==0.7.2

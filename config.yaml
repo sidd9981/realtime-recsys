@@ -1,0 +1,166 @@
+data:
+  category: "Movies_and_TV"
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  embeddings_dir: "data/embeddings"
+  logs_dir: "data/logs"
+
+  # k-core filtering — drop users/items with fewer than this many interactions.
+  # below 5, embeddings have too little signal to learn anything meaningful.
+  min_interactions_user: 5
+  min_interactions_item: 5
+
+  # watch-time proxy: rating * log(1 + review_length)
+  # log-scaling review length prevents a 2000-word review from dominating
+  # a genuine 500-word review just because someone was verbose.
+  watchtime_rating_weight: 1.0
+  watchtime_length_log_base: 1  # added inside the log to avoid log(0)
+
+  # temporal split — no random shuffling. future interactions go to val/test.
+  # random splits leak future behavior into training, which inflates metrics.
+  val_split: 0.1
+  test_split: 0.1
+  random_seed: 42
+
+
+two_tower:
+  embed_dim: 128
+  hidden_dim: 256
+
+  # temperature from the CLIP paper. controls how peaked the softmax is
+  # over in-batch negatives. 0.07 is a well-validated starting point for
+  # contrastive learning at this embedding dimension.
+  temperature: 0.07
+
+  # 1024 gives 1023 in-batch negatives per positive — enough to make the
+  # problem hard without exhausting MPS memory on M3 Pro.
+  batch_size: 1024
+  num_epochs: 20
+  learning_rate: 0.001
+
+  # L2 regularization on embeddings. prevents user/item vectors from growing
+  # unboundedly, which destabilizes dot product similarity at inference.
+  weight_decay: 1e-5
+
+  # drop 10% of user history during training to simulate partial observation.
+  # makes the model robust to users who haven't interacted with everything.
+  dropout: 0.1
+  num_workers: 4
+
+
+ffm:
+  # k=4 from the original Yahoo FFM paper (Juan et al., 2016) on Criteo.
+  # larger k overfits fast on sparse categorical data. start here and only
+  # increase if validation loss clearly underfits.
+  k: 4
+
+  # fields map to groups of semantically related features.
+  # the FFM interaction between user_id and genre uses a different embedding
+  # than user_id and time_of_day — this is the core idea of FFM over FM.
+  fields:
+    - "user"
+    - "item"
+    - "context"
+
+  learning_rate: 0.01
+
+  # L2 regularization doubles as a soft anchor to the offline-trained weights
+  # during online updates — prevents the model from drifting too far on a
+  # sudden burst of atypical user behavior.
+  reg_lambda: 1e-5
+
+  # online updater checkpoints FFM params to Redis every N events so a
+  # process restart doesn't lose all online adaptations.
+  checkpoint_every_n_events: 1000
+
+
+faiss:
+  # number of Voronoi cells. rule of thumb: sqrt(N) for N items.
+  # 256 is a practical starting point for ~100K-500K items. build time
+  # is fast, and recall at nprobe=32 is typically >95%.
+  nlist: 256
+
+  # cells searched per query. 32/256 = 12.5% of the index.
+  # at Netflix scale you'd tune this on a recall vs latency Pareto curve.
+  # here: benchmark after data is loaded and adjust before serving goes live.
+  nprobe: 32
+
+  # candidates passed from retrieval to the FFM re-ranker.
+  # 500 gives the re-ranker enough diversity without blowing the latency budget.
+  top_k_retrieval: 500
+
+  # final items returned to the user.
+  top_k_rerank: 20
+
+  index_path: "data/embeddings/item_index.faiss"
+  item_ids_path: "data/embeddings/item_ids.npy"
+
+
+redis:
+  host: "localhost"
+  port: 6379
+  db: 0
+
+  # all embedding keys expire after 1 week. the weekly Airflow retrain
+  # refreshes them before TTL is hit, so serving is never reading stale
+  # embeddings under normal operation.
+  embedding_ttl_seconds: 604800  # 7 days
+
+  # FFM checkpoint TTL is shorter — refreshed every checkpoint_every_n_events
+  ffm_checkpoint_ttl_seconds: 86400  # 24 hours
+
+
+kafka:
+  bootstrap_servers: "localhost:9092"
+
+  # interactions topic: clicks, skips, watch-time events from the user
+  interactions_topic: "user-interactions"
+
+  # served topic: what was shown to each user and at what score.
+  # needed by the IPS evaluator to compute propensity scores offline.
+  served_topic: "recommendations-served"
+
+  consumer_group_id: "ffm-online-updater"
+
+  # commit offsets every N messages rather than per-message to reduce
+  # Kafka broker overhead. at-least-once delivery is acceptable here —
+  # duplicate events cause a minor double-update at small learning rate.
+  auto_commit_interval_ms: 1000
+
+
+serving:
+  host: "0.0.0.0"
+  port: 8000
+
+  # P99 latency targets (ms). these are the SLOs we design around.
+  # if any component blows its budget, we tune that component first.
+  latency_budget_ms:
+    redis_fetch: 5
+    faiss_search: 10
+    ffm_rerank: 5
+    total: 50
+
+
+monitoring:
+  prometheus_port: 8001
+
+  # histogram bucket boundaries for latency metrics (seconds).
+  # fine-grained at the low end because we care about sub-50ms behavior.
+  latency_buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0]
+
+
+mlflow:
+  tracking_uri: "mlruns"
+  experiment_name: "recsys-two-tower"
+
+
+position_bias:
+  # number of positions to model explicitly in the re-ranker.
+  # positions beyond this are grouped into a single "tail" bucket.
+  num_positions: 20
+
+
+staleness_experiment:
+  # model ages to evaluate in the staleness vs NDCG experiment.
+  # these map to how many hours the FFM has gone without an online update.
+  ages_hours: [1, 6, 12, 24, 48, 168]  # 168 = 1 week
